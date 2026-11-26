@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: "tipdalin12/insighthub-api"
-  tag: "dev-v7"
+  tag: "dev-v8"
   pullPolicy: IfNotPresent
 
 service:
