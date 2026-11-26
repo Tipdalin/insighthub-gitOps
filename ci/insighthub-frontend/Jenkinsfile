@@ -23,7 +23,8 @@ pipeline {
     }
 
     triggers {
-        pollSCM('H/5 * * * *')             // the GitHub webhook (docs/ci-cd.md) makes this near-instant
+        githubPush()                       // GitHub webhook → build within seconds of a push
+        pollSCM('H/15 * * * *')            // fallback if a webhook delivery is missed
     }
 
     environment {

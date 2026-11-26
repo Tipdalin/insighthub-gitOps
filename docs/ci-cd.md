@@ -124,16 +124,16 @@ For `insighthub-backend-ci` and `insighthub-frontend-ci`:
 2. Replace the script with `ci/insighthub-api/Jenkinsfile` or `ci/insighthub-frontend/Jenkinsfile` respectively.
 3. Save, then Build Now.
 
-### 5. Webhooks (optional; faster than the 5-minute poll)
+### 5. Webhooks (set up 2026-11-27)
 
-The jobs poll GitHub every 5 minutes (`pollSCM`). To trigger right after a push, add a webhook in each app repo:
+Both jobs have `githubPush()` (build on webhook) plus `pollSCM` every 15 minutes as a fallback. Each app repo has this webhook:
 
 - Settings → Webhooks → Add
 - Payload URL `http://47.131.146.184:30080/github-webhook/`
 - Content type `application/json`
 - Event: *Just the push event*
 
-The AWS security group must allow TCP 30080 from the internet.
+AWS security group `launch-wizard-1` must allow TCP 30080 from GitHub's webhook ranges (`gh api meta -q .hooks[]`).
 
 ## Day to day
 
