@@ -74,7 +74,7 @@ kubectl apply -f data/redis/
 helm upgrade --install rustfs rustfs/rustfs --version 1.0.4 -n $NS -f data/rustfs/values.yaml
 
 # 3. Applications: deployed by Argo CD from this repo's master (docs/ci-cd.md)
-helm upgrade --install argocd argo/argo-cd --version <pin> -n argocd --create-namespace -f platform/argocd/values.yaml --wait
+helm upgrade --install argocd argo/argo-cd --version 10.20.0 -n argocd --create-namespace -f platform/argocd/values.yaml --wait
 kubectl apply -f platform/argocd/applications/
 ```
 

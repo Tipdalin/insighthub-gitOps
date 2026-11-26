@@ -1,6 +1,6 @@
-# Argo CD (argo/argo-cd Helm chart) — GitOps deploys of charts/insighthub-* from this repo
+# Argo CD (argo/argo-cd Helm chart 10.20.0, Argo CD v3.6.3) — GitOps deploys of charts/insighthub-* from this repo
 # helm repo add argo https://argoproj.github.io/argo-helm
-# helm upgrade --install argocd argo/argo-cd --version <pin> -n argocd --create-namespace -f platform/argocd/values.yaml
+# helm upgrade --install argocd argo/argo-cd --version 10.20.0 -n argocd --create-namespace -f platform/argocd/values.yaml
 #
 # Jenkins (AWS) never touches the cluster: it commits a new image.tag to master here,
 # and Argo CD (inside the cluster, outbound to GitHub only) applies it.
@@ -23,7 +23,7 @@ dex:
 notifications:
   enabled: false
 applicationSet:
-  enabled: false
+  replicas: 0   # chart has no `enabled` switch for it
 
 controller:
   resources:

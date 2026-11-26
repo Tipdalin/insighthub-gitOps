@@ -71,7 +71,18 @@ sudo cat /home/jenkins-agent/.ssh/github_gitops.pub
 
 ### 2. Read access to the GitOps repo for Argo CD
 
-Fine-grained GitHub token: repository `Tipdalin/insighthub-gitOps` only, *Contents: Read-only*. It's used in step 3.
+Argo CD has its own **read-only** deploy key on `Tipdalin/insighthub-gitOps`, titled "argocd (cluster, read-only)".
+Its private half exists only in the cluster, as Secret `argocd/insighthub-gitops-repo`. To replace it:
+
+```bash
+ssh-keygen -t ed25519 -N '' -C argocd-insighthub-gitops -f ./argocd_key
+gh api repos/Tipdalin/insighthub-gitOps/keys -f title="argocd (cluster, read-only)" -f key="$(cat argocd_key.pub)" -F read_only=true
+kubectl -n argocd delete secret insighthub-gitops-repo --ignore-not-found
+kubectl -n argocd create secret generic insighthub-gitops-repo --from-literal=type=git \
+  --from-literal=url=git@github.com:Tipdalin/insighthub-gitOps.git --from-file=sshPrivateKey=argocd_key
+kubectl -n argocd label secret insighthub-gitops-repo argocd.argoproj.io/secret-type=repository
+rm -f argocd_key argocd_key.pub    # then delete the old key in GitHub → Settings → Deploy keys
+```
 
 ### 3. Argo CD (cluster)
 
@@ -79,17 +90,10 @@ Open the IAP tunnel to the control plane first, as for any `kubectl` work.
 
 ```bash
 helm repo add argo https://argoproj.github.io/argo-helm && helm repo update
-helm search repo argo/argo-cd            # pin this version in the command below and in values.yaml's header
-helm upgrade --install argocd argo/argo-cd --version <pin> -n argocd --create-namespace \
+helm upgrade --install argocd argo/argo-cd --version 10.20.0 -n argocd --create-namespace \
   -f platform/argocd/values.yaml --wait
 
-# Read access to this (private) repo; the token is kept out of Git
-kubectl -n argocd create secret generic insighthub-devops-repo \
-  --from-literal=type=git \
-  --from-literal=url=https://github.com/Tipdalin/insighthub-gitOps.git \
-  --from-literal=username=Tipdalin \
-  --from-literal=password=<argocd-devops token>
-kubectl -n argocd label secret insighthub-devops-repo argocd.argoproj.io/secret-type=repository
+# Repo access: the Secret from step 2
 
 kubectl apply -f platform/argocd/applications/
 kubectl -n argocd get applications      # both should become Synced / Healthy
@@ -97,7 +101,7 @@ kubectl -n argocd get applications      # both should become Synced / Healthy
 
 The Applications have the same names as the old Helm releases, so Argo CD **adopts** the running Deployments, Services and HTTPRoutes.
 Selectors stay the same, and pods are only replaced if Git differs from what's running.
-Once both apps show `Synced`, remove the old Helm release records so nobody runs `helm upgrade` by accident.
+Once both apps show `Synced`, remove the old Helm release records (done 2026-11-27; backup in `~/insighthub-backups/2026-11-27-helm-releases/`) so nobody runs `helm upgrade` by accident.
 This deletes only Helm's bookkeeping Secrets, not the workloads:
 
 ```bash
