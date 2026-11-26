@@ -135,6 +135,17 @@ Both jobs have `githubPush()` (build on webhook) plus `pollSCM` every 15 minutes
 
 AWS security group `launch-wizard-1` must allow TCP 30080 from GitHub's webhook ranges (`gh api meta -q .hooks[]`).
 
+## Pull request checks (GitHub Actions)
+
+`ci/<app>/pr-checks.yml` is copied to each app repo as `.github/workflows/pr-checks.yml`.
+On every pull request to `master` it runs the same checks as Jenkins, without pushing or deploying:
+
+- backend: Gradle tests plus a Docker build
+- frontend: lint plus a Docker build (which runs `next build`)
+
+The result shows as ✅/❌ on the PR.
+The repos are private on the free plan, so GitHub can't block a merge on a failed check. Check the result before merging.
+
 ## Day to day
 
 - **Release:** merge or push to master. Nothing else. The image is deployed only if the tests and the Trivy source scan pass.

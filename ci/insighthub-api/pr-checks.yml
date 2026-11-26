@@ -1,0 +1,43 @@
+# Copy to the backend repo as .github/workflows/pr-checks.yml
+# Runs the same checks as Jenkins on every pull request to master (no push, no deploy).
+name: PR checks
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # a new push to the PR cancels the older run
+
+jobs:
+  test:
+    name: Tests (Gradle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'          # same JDK as the Dockerfile
+      - uses: gradle/actions/setup-gradle@v4   # caches Gradle between runs
+      - run: chmod +x gradlew && ./gradlew --no-daemon test
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: '**/build/reports/tests/test/'
+          retention-days: 7
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: DOCKER_BUILDKIT=1 docker build -t insighthub-api:pr .
