@@ -1,0 +1,98 @@
+# Public edge reverse proxy: Cloudflare -> worker2 (this pod, hostPorts 80/443) -> Traefik on worker1.
+# Requires Secret edge-proxy-tls (issued by cert-manager from certificate.yaml) before it can start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-proxy
+  namespace: edge-proxy
+  labels:
+    app: edge-proxy
+spec:
+  replicas: 1
+  # hostPorts on a single node: the old pod must release the ports before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: edge-proxy
+  template:
+    metadata:
+      labels:
+        app: edge-proxy
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: worker2
+      containers:
+        - name: nginx
+          # Same image Kubespray's nginx-proxy already runs on worker2 (cached, no extra pull).
+          image: docker.io/library/nginx:1.30.1-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+              hostPort: 80
+              protocol: TCP
+            - name: https
+              containerPort: 443
+              hostPort: 443
+              protocol: TCP
+            - name: health
+              containerPort: 8090
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              # bind :80/:443, and let the nginx master switch to the unprivileged "nginx" worker user
+              add: ["NET_BIND_SERVICE", "CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"]
+          volumeMounts:
+            # Whole directory: replaces the image's default.conf, so only our sites exist.
+            - name: site-config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: entrypoint
+              mountPath: /docker-entrypoint.d/40-reload-on-cert-change.sh
+              subPath: reload-on-cert-change.sh
+              readOnly: true
+            # Not subPath: Secret volumes only receive renewals when mounted as a directory.
+            - name: tls
+              mountPath: /etc/nginx/tls
+              readOnly: true
+      volumes:
+        - name: site-config
+          configMap:
+            name: edge-proxy
+            items:
+              - key: insighthub.conf
+                path: insighthub.conf
+              - key: proxy.inc
+                path: proxy.inc
+        - name: entrypoint
+          configMap:
+            name: edge-proxy
+            defaultMode: 0555
+            items:
+              - key: reload-on-cert-change.sh
+                path: reload-on-cert-change.sh
+        - name: tls
+          secret:
+            secretName: edge-proxy-tls
+            defaultMode: 0400

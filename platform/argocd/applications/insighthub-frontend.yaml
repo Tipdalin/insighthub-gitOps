@@ -1,0 +1,25 @@
+# Deploys charts/insighthub-frontend from master. Name = Helm release name, so Argo CD adopts the
+# resources the old `helm upgrade` created (selector labels depend on the release name).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: insighthub-frontend
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Tipdalin/insighthub-gitOps.git
+    targetRevision: master
+    path: charts/insighthub-frontend
+    helm:
+      releaseName: insighthub-frontend
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: insighthub-dev
+  syncPolicy:
+    automated:
+      prune: true      # resources removed from the chart are deleted
+      selfHeal: true   # manual kubectl edits are reverted to what Git says
+    retry:
+      limit: 3
+      backoff: { duration: 30s, factor: 2, maxDuration: 5m }

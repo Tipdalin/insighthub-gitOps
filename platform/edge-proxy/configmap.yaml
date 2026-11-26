@@ -1,0 +1,169 @@
+# NGINX config for the public edge proxy on worker2.
+#   insighthub.conf          -> /etc/nginx/conf.d/insighthub.conf  (site config, inside the image's http {} block)
+#   proxy.inc                -> /etc/nginx/conf.d/proxy.inc        (shared proxy settings; .inc is not auto-included)
+#   reload-on-cert-change.sh -> /docker-entrypoint.d/40-reload-on-cert-change.sh
+# conf.d is mounted as a whole directory, so the image's default.conf is not present.
+# It never touches the host's /etc/nginx, which belongs to Kubespray's nginx-proxy static pod.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-proxy
+  namespace: edge-proxy
+data:
+  insighthub.conf: |
+    server_tokens off;
+
+    # --- Real client IP: trust CF-Connecting-IP only when the connection comes from Cloudflare.
+    # Source: https://www.cloudflare.com/ips-v4 and /ips-v6 (re-check periodically).
+    set_real_ip_from 173.245.48.0/20;
+    set_real_ip_from 103.21.244.0/22;
+    set_real_ip_from 103.22.200.0/22;
+    set_real_ip_from 103.31.4.0/22;
+    set_real_ip_from 141.101.64.0/18;
+    set_real_ip_from 108.162.192.0/18;
+    set_real_ip_from 190.93.240.0/20;
+    set_real_ip_from 188.114.96.0/20;
+    set_real_ip_from 197.234.240.0/22;
+    set_real_ip_from 198.41.128.0/17;
+    set_real_ip_from 162.158.0.0/15;
+    set_real_ip_from 104.16.0.0/13;
+    set_real_ip_from 104.24.0.0/14;
+    set_real_ip_from 172.64.0.0/13;
+    set_real_ip_from 131.0.72.0/22;
+    set_real_ip_from 2400:cb00::/32;
+    set_real_ip_from 2606:4700::/32;
+    set_real_ip_from 2803:f800::/32;
+    set_real_ip_from 2405:b500::/32;
+    set_real_ip_from 2405:8100::/32;
+    set_real_ip_from 2a06:98c0::/29;
+    set_real_ip_from 2c0f:f248::/32;
+    real_ip_header CF-Connecting-IP;
+
+    # --- WebSocket support (keeps upstream keepalive working for normal requests).
+    map $http_upgrade $connection_upgrade {
+      default upgrade;
+      ''      '';
+    }
+
+    # --- Traefik on worker1, private VPC IP (hostPort 80 = Traefik "web" entrypoint).
+    upstream traefik_worker1 {
+      server 10.148.0.5:80;
+      keepalive 32;
+    }
+
+    log_format edge '$remote_addr - [$time_local] "$host" "$request" $status $body_bytes_sent '
+                    'rt=$request_time urt=$upstream_response_time cf_ray=$http_cf_ray';
+
+    # --- TLS defaults (Mozilla "intermediate").
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # --- Catch-all: any Host / SNI other than insight-hub.kshrd.app is dropped (no open proxy).
+    server {
+      listen 80 default_server;
+      listen [::]:80 default_server;
+      server_name _;
+      access_log /dev/stdout edge;
+      return 444;
+    }
+    server {
+      listen 443 ssl default_server;
+      listen [::]:443 ssl default_server;
+      server_name _;
+      ssl_reject_handshake on;
+    }
+
+    # --- insight-hub.kshrd.app over HTTP (Cloudflare uses :80 only for plain-HTTP visitors).
+    server {
+      listen 80;
+      listen [::]:80;
+      server_name insight-hub.kshrd.app;
+      access_log /dev/stdout edge;
+
+      # Let's Encrypt HTTP-01 challenges must stay on HTTP; Traefik routes them to cert-manager.
+      location ^~ /.well-known/acme-challenge/ {
+        include /etc/nginx/conf.d/proxy.inc;
+      }
+
+      # Everything else: upgrade to HTTPS. No loop: Cloudflare (Full / Full strict) sends
+      # HTTPS visitors to :443, never to :80.
+      location / {
+        return 301 https://$host$request_uri;
+      }
+    }
+
+    # --- insight-hub.kshrd.app over HTTPS (Cloudflare Full (strict) -> origin).
+    server {
+      listen 443 ssl;
+      listen [::]:443 ssl;
+      http2 on;
+      server_name insight-hub.kshrd.app;
+      access_log /dev/stdout edge;
+
+      ssl_certificate     /etc/nginx/tls/tls.crt;
+      ssl_certificate_key /etc/nginx/tls/tls.key;
+
+      # Uploads (course PDFs/PPTX). Cloudflare's own request-body limit is 100 MB on Free/Pro.
+      client_max_body_size 100m;
+
+      location / {
+        include /etc/nginx/conf.d/proxy.inc;
+      }
+    }
+
+    # --- Health endpoint for kubelet probes (container port only, not exposed on the host).
+    server {
+      listen 8090;
+      access_log off;
+      location = /healthz {
+        return 200 "ok\n";
+      }
+      location / {
+        return 404;
+      }
+    }
+
+  proxy.inc: |
+    proxy_pass http://traefik_worker1;
+    proxy_http_version 1.1;
+
+    proxy_set_header Host              $host;
+    proxy_set_header Upgrade           $http_upgrade;
+    proxy_set_header Connection        $connection_upgrade;
+    proxy_set_header X-Real-IP         $remote_addr;
+    # Overwrite (not append): the client cannot inject a forged X-Forwarded-For chain.
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    # "https" on the :443 server, "http" on :80 (only ACME challenges are proxied there).
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host  $host;
+    proxy_set_header X-Forwarded-Port  $server_port;
+
+    proxy_connect_timeout 5s;
+    # Cloudflare closes origin requests after 100 s; match it.
+    proxy_send_timeout    100s;
+    proxy_read_timeout    100s;
+
+  reload-on-cert-change.sh: |
+    #!/bin/sh
+    # Runs once from the image's /docker-entrypoint.sh before nginx starts.
+    # Starts a background watcher: when cert-manager renews the certificate, the Secret volume is
+    # updated in place; validate the config and reload nginx (no pod restart, no dropped connections).
+    CERT=/etc/nginx/tls/tls.crt
+    (
+      last="$(md5sum "$CERT" 2>/dev/null)"
+      while sleep 300; do
+        cur="$(md5sum "$CERT" 2>/dev/null)"
+        if [ "$cur" != "$last" ]; then
+          if nginx -t -q; then
+            nginx -s reload && echo "edge-proxy: certificate changed, nginx reloaded"
+            last="$cur"
+          else
+            echo "edge-proxy: certificate changed but nginx -t failed; keeping current config" >&2
+          fi
+        fi
+      done
+    ) &

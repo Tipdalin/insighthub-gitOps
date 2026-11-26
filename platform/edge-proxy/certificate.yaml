@@ -1,0 +1,20 @@
+# Origin certificate for insight-hub.kshrd.app, served by the edge-proxy on worker2 :443.
+# Validated first with letsencrypt-staging (2026-11-20), now issued by letsencrypt-production.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: insight-hub-kshrd-app
+  namespace: edge-proxy
+spec:
+  secretName: edge-proxy-tls
+  dnsNames:
+    - insight-hub.kshrd.app
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  # Let's Encrypt certificates last 90 days; renew 30 days before expiry.
+  renewBefore: 720h
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-production

@@ -1,0 +1,43 @@
+# Argo CD (argo/argo-cd Helm chart) — GitOps deploys of charts/insighthub-* from this repo
+# helm repo add argo https://argoproj.github.io/argo-helm
+# helm upgrade --install argocd argo/argo-cd --version <pin> -n argocd --create-namespace -f platform/argocd/values.yaml
+#
+# Jenkins (AWS) never touches the cluster: it commits a new image.tag to master here,
+# and Argo CD (inside the cluster, outbound to GitHub only) applies it.
+
+global:
+  # UI is not exposed; reach it with kubectl port-forward (docs/ci-cd.md)
+  domain: argocd.local
+
+configs:
+  params:
+    # TLS is terminated by kubectl port-forward; no Ingress/HTTPRoute for the UI
+    server.insecure: true
+  cm:
+    # Poll Git every 60s (default 180s) so a Jenkins commit rolls out quickly
+    timeout.reconciliation: 60s
+
+# Features we don't use
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  enabled: false
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { memory: 1Gi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits:   { memory: 512Mi }
+server:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits:   { memory: 256Mi }
+redis:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits:   { memory: 128Mi }

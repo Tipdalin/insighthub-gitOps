@@ -1,0 +1,44 @@
+replicaCount: 1
+
+image:
+  repository: "tipdalin12/insighthub-frontend"
+  tag: "dev-v3"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+service:
+  type: ClusterIP
+  port: 3000
+
+containerPort: 3000
+
+# Runtime config read by the Next.js server (not baked into the image)
+config:
+  # Backend reached in-cluster; the server calls <apiUrl>/api/v1/...
+  apiUrl: "http://insighthub-api:8080"
+  # Public origin used for OAuth redirects (<appUrl>/auth/callback)
+  appUrl: "https://insight-hub.kshrd.app"
+  keycloak:
+    issuer: "https://insighthubauth.ditarector.tech/realms/insighthub"
+    clientId: insighthub-next
+
+# Optional Secret with KEYCLOAK_CLIENT_SECRET (only needed if insighthub-next is a confidential client)
+existingSecret: insighthub-frontend-secrets
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+httpRoute:
+  enabled: true
+  gateway:
+    name: insighthub-gateway
+    namespace: traefik
+    sectionName: web
+  hostnames: []
+  path: /

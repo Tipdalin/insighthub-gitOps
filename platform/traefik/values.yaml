@@ -1,0 +1,51 @@
+deployment:
+  replicas: 1
+
+# hostPorts 80/443 on a single node: the old pod must stop before the new one can start,
+# otherwise rolling updates deadlock (new pod stays Pending).
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 0
+
+# Pin Traefik to worker1 so hostPorts 80/443 are reachable on that node's IP
+nodeSelector:
+  kubernetes.io/hostname: worker1
+
+service:
+  spec:
+    type: NodePort
+
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+    hostPort: 80
+    nodePort: 30080
+    # Trust X-Forwarded-* (notably X-Forwarded-Proto: https) only from the edge-proxy on worker2.
+    # Its pod traffic reaches worker1 SNATed to worker2's node IP (Calico natOutgoing).
+    # Anyone else (e.g. direct hits on worker1's public :80) gets their X-Forwarded-* overwritten.
+    forwardedHeaders:
+      trustedIPs:
+        - 10.148.0.4/32
+
+  websecure:
+    port: 8443
+    exposedPort: 443
+    hostPort: 443
+    nodePort: 30443
+
+providers:
+  kubernetesIngress:
+    enabled: false
+  kubernetesGateway:
+    enabled: true
+    experimentalChannel: false
+
+gatewayClass:
+  enabled: true
+  name: traefik
+
+gateway:
+  enabled: false

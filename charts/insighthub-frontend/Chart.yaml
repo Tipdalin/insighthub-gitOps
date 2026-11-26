@@ -1,0 +1,7 @@
+apiVersion: v2
+name: insighthub-frontend
+description: Helm chart for InsightHub Next.js frontend
+type: application
+
+version: 0.1.0
+appVersion: "dev-v3"

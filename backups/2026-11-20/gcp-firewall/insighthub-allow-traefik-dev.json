@@ -1,0 +1,29 @@
+{
+  "allowed": [
+    {
+      "IPProtocol": "tcp",
+      "ports": [
+        "30080"
+      ]
+    }
+  ],
+  "creationTimestamp": "2026-11-03T22:45:43.121-08:00",
+  "description": "Allow InsightHub development HTTP access",
+  "direction": "INGRESS",
+  "disabled": false,
+  "id": "3857003771544955513",
+  "kind": "compute#firewall",
+  "logConfig": {
+    "enable": false
+  },
+  "name": "insighthub-allow-traefik-dev",
+  "network": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/networks/default",
+  "priority": 1000,
+  "selfLink": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/firewalls/insighthub-allow-traefik-dev",
+  "sourceRanges": [
+    "96.9.81.186/32"
+  ],
+  "targetTags": [
+    "insighthub-node"
+  ]
+}

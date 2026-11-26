@@ -1,0 +1,35 @@
+{
+  "allowed": [
+    {
+      "IPProtocol": "tcp",
+      "ports": [
+        "80"
+      ]
+    },
+    {
+      "IPProtocol": "tcp",
+      "ports": [
+        "443"
+      ]
+    }
+  ],
+  "creationTimestamp": "2026-11-19T23:40:47.510-08:00",
+  "description": "",
+  "direction": "INGRESS",
+  "disabled": false,
+  "id": "7865922805363263376",
+  "kind": "compute#firewall",
+  "logConfig": {
+    "enable": false
+  },
+  "name": "insighthub-allow-web",
+  "network": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/networks/default",
+  "priority": 1000,
+  "selfLink": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/firewalls/insighthub-allow-web",
+  "sourceRanges": [
+    "0.0.0.0/0"
+  ],
+  "targetTags": [
+    "insighthub-ingress"
+  ]
+}

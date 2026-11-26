@@ -1,0 +1,8 @@
+# Private keys and kubeconfigs must never be committed
+*.pem
+*.key
+*kubeconfig*
+*.conf
+
+# Kubespray is upstream (own git repo); only inventory/insighthub is ours
+kubespray/

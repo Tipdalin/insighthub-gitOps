@@ -1,0 +1,39 @@
+# cert-manager (jetstack/cert-manager, chart v1.21.3)
+# helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 \
+#   -n cert-manager --create-namespace -f platform/cert-manager/values.yaml
+
+crds:
+  # Install the cert-manager CRDs with the chart; keep them on `helm uninstall` so
+  # Certificates/Secrets are not deleted by accident.
+  enabled: true
+  keep: true
+
+# Lets ACME HTTP-01 challenges be answered through the existing Traefik Gateway
+# (solver creates a temporary HTTPRoute instead of an Ingress).
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  enableGatewayAPI: true
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+webhook:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+cainjector:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

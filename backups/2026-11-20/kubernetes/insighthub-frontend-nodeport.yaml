@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"v1","kind":"Service","metadata":{"annotations":{},"name":"insighthub-frontend-nodeport","namespace":"insighthub-dev"},"spec":{"ports":[{"name":"http","nodePort":30000,"port":3000,"protocol":"TCP","targetPort":3000}],"selector":{"app.kubernetes.io/instance":"insighthub-frontend","app.kubernetes.io/name":"insighthub-frontend"},"type":"NodePort"}}
+  name: insighthub-frontend-nodeport
+  namespace: insighthub-dev
+spec:
+  externalTrafficPolicy: Cluster
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: http
+    nodePort: 30000
+    port: 3000
+    protocol: TCP
+    targetPort: 3000
+  selector:
+    app.kubernetes.io/instance: insighthub-frontend
+    app.kubernetes.io/name: insighthub-frontend
+  sessionAffinity: None
+  type: NodePort
+status:
+  loadBalancer: {}

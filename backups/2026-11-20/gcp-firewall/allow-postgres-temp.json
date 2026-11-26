@@ -1,0 +1,29 @@
+{
+  "allowed": [
+    {
+      "IPProtocol": "tcp",
+      "ports": [
+        "30432"
+      ]
+    }
+  ],
+  "creationTimestamp": "2026-11-19T10:15:50.060-08:00",
+  "description": "TEMPORARY PostgreSQL NodePort testing",
+  "direction": "INGRESS",
+  "disabled": false,
+  "id": "4511764586563797562",
+  "kind": "compute#firewall",
+  "logConfig": {
+    "enable": false
+  },
+  "name": "allow-postgres-temp",
+  "network": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/networks/default",
+  "priority": 1000,
+  "selfLink": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/firewalls/allow-postgres-temp",
+  "sourceRanges": [
+    "0.0.0.0/0"
+  ],
+  "targetTags": [
+    "insighthub-node"
+  ]
+}

@@ -1,0 +1,229 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: insighthub-api
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: insighthub-api
+
+  template:
+    metadata:
+      labels:
+        app: insighthub-api
+
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      {{- if .Values.firebase.enabled }}
+      volumes:
+        # Short-lived token Google accepts for this pod (Workload Identity Federation); kubelet refreshes it
+        - name: gcp-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.firebase.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+      {{- end }}
+      containers:
+        - name: insighthub-api
+          image: "{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+
+          env:
+            # Temporarily disable unused dependency health checks in dev
+            - name: MANAGEMENT_HEALTH_RABBIT_ENABLED
+              value: "false"
+
+            - name: MANAGEMENT_HEALTH_MAIL_ENABLED
+              value: "false"
+
+            # Spring Boot
+            - name: SPRING_PROFILES_ACTIVE
+              value: "dev"
+
+            - name: SERVER_PORT
+              value: "8080"
+
+            # PostgreSQL
+            # POSTGRES_DB must precede DB_URL for expansion
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName }}
+                  key: POSTGRES_DB
+
+            - name: DB_URL
+              value: "jdbc:postgresql://{{ .Values.database.host }}:{{ .Values.database.port }}/$(POSTGRES_DB)"
+
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName }}
+                  key: POSTGRES_USER
+
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.secretName }}
+                  key: POSTGRES_PASSWORD
+
+            # Public web app addresses (invitation redirect, classroom join links)
+            - name: FRONTEND_LOGIN_URL
+              value: {{ .Values.frontend.loginUrl | quote }}
+
+            - name: INVITE_JOIN_LINK_BASE
+              value: {{ .Values.frontend.joinLinkBase | quote }}
+
+            # Keycloak
+            - name: KEYCLOAK_SERVER_URL
+              value: {{ .Values.keycloak.serverUrl | quote }}
+
+            - name: KEYCLOAK_REALM
+              value: {{ .Values.keycloak.realm | quote }}
+
+            - name: KEYCLOAK_AUTH_CLIENT_ID
+              value: "insighthub-auth"
+
+            - name: KEYCLOAK_API_CLIENT_ID
+              value: "insighthub-api"
+
+            - name: KEYCLOAK_AUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: KEYCLOAK_AUTH_CLIENT_SECRET
+
+            - name: KEYCLOAK_API_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: KEYCLOAK_API_CLIENT_SECRET
+
+            # AI service
+            - name: AI_SERVICE_URL
+              value: {{ .Values.aiService.url | quote }}
+
+            - name: AI_SERVICE_CLIENT_ID
+              value: {{ .Values.aiService.clientId | quote }}
+
+            - name: AI_SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: AI_SERVICE_CLIENT_SECRET
+
+            # Redis
+            - name: SPRING_DATA_REDIS_HOST
+              value: "redis"
+
+            - name: SPRING_DATA_REDIS_PORT
+              value: "6379"
+
+            # Object storage (RustFS, S3-compatible)
+            - name: STORAGE_ENDPOINT
+              value: {{ .Values.storage.endpoint | quote }}
+
+            - name: STORAGE_BUCKET
+              value: {{ .Values.storage.bucket | quote }}
+
+            - name: STORAGE_DERIVED_BUCKET
+              value: {{ .Values.storage.derivedBucket | quote }}
+
+            - name: STORAGE_REGION
+              value: {{ .Values.storage.region | quote }}
+
+            - name: STORAGE_PUBLIC_ENDPOINT
+              value: {{ .Values.storage.publicEndpoint | quote }}
+
+            - name: STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.storage.secretName }}
+                  key: RUSTFS_ACCESS_KEY
+
+            - name: STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.storage.secretName }}
+                  key: RUSTFS_SECRET_KEY
+
+            # Spring Boot Actuator
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: "true"
+
+            - name: MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS
+              value: "always"
+
+            - name: MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS
+              value: "always"
+
+            # Swagger / OpenAPI (springdoc)
+            - name: SPRINGDOC_SWAGGER_UI_ENABLED
+              value: {{ .Values.swagger.enabled | quote }}
+
+            - name: SPRINGDOC_API_DOCS_ENABLED
+              value: {{ .Values.swagger.enabled | quote }}
+
+            # Notifications (Firestore via Firebase Admin SDK, keyless credentials)
+            - name: FIREBASE_ENABLED
+              value: {{ .Values.firebase.enabled | quote }}
+            {{- if .Values.firebase.enabled }}
+            - name: FIREBASE_PROJECT_ID
+              value: {{ .Values.firebase.projectId | quote }}
+            - name: FIREBASE_SERVICE_ACCOUNT_BASE64
+              value: {{ .Values.firebase.credentialConfig | toJson | b64enc | quote }}
+            {{- end }}
+
+            # Flyway
+            - name: FLYWAY_ENABLED
+              value: "true"
+
+          {{- if .Values.firebase.enabled }}
+          volumeMounts:
+            - name: gcp-token
+              mountPath: {{ dir .Values.firebase.tokenPath }}
+              readOnly: true
+          {{- end }}
+
+          # Startup probe
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 30
+
+          # Liveness probe
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          # Readiness probe
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          # Container resources
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi

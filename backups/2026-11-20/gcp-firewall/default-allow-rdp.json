@@ -1,0 +1,26 @@
+{
+  "allowed": [
+    {
+      "IPProtocol": "tcp",
+      "ports": [
+        "3389"
+      ]
+    }
+  ],
+  "creationTimestamp": "2026-10-29T09:17:25.588-07:00",
+  "description": "Allow RDP from anywhere",
+  "direction": "INGRESS",
+  "disabled": false,
+  "id": "5856139352220815226",
+  "kind": "compute#firewall",
+  "logConfig": {
+    "enable": false
+  },
+  "name": "default-allow-rdp",
+  "network": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/networks/default",
+  "priority": 65534,
+  "selfLink": "https://www.googleapis.com/compute/v1/projects/insighthub-513116/global/firewalls/default-allow-rdp",
+  "sourceRanges": [
+    "0.0.0.0/0"
+  ]
+}

@@ -1,0 +1,110 @@
+replicaCount: 1
+
+image:
+  repository: "tipdalin12/insighthub-api"
+  tag: "dev-v6"
+  pullPolicy: IfNotPresent
+
+service:
+  port: 8080
+
+keycloak:
+  serverUrl: "https://insighthubauth.ditarector.tech"
+  realm: insighthub
+
+database:
+  host: postgres
+  port: 5432
+  secretName: postgres-credentials
+
+existingSecret: insighthub-api-secrets
+
+# Python AI service (summaries, flashcards, quizzes, chat). The backend calls it with a
+# client-credentials token of Keycloak client `clientId` (same realm as `keycloak`).
+# Its secret is key AI_SERVICE_CLIENT_SECRET in `existingSecret`.
+aiService:
+  url: "https://ai-service-api-dev.insighthub.win"
+  clientId: insighthub-backend-svc
+
+aiCallbackNodePort:
+  enabled: true
+  nodePort: 30090   # AWS AI dev server's CALLBACK_BASE_URL points here (firewall: insighthub-allow-ai-callback-aws)
+
+# Public web app addresses used in emails and links the backend generates
+frontend:
+  # Invitation emails (sent by Keycloak) send new users here after they set a password.
+  # Must be listed in Keycloak client insighthub-next -> Valid redirect URIs.
+  loginUrl: "https://insight-hub.kshrd.app/login"
+  # Classroom invite links: <joinLinkBase>/<class code>
+  joinLinkBase: "https://insight-hub.kshrd.app/join"
+
+# Swagger UI (/swagger-ui/index.html) and OpenAPI docs (/v1/api-docs).
+# Routed publicly (see httpRoute.paths): https://insight-hub.kshrd.app/swagger-ui/index.html
+swagger:
+  enabled: true
+
+# Kubernetes identity of the backend pod. Google trusts it through Workload Identity
+# Federation (pool insighthub-k8s) to act as insighthub-notifications (Firestore only).
+serviceAccount:
+  name: insighthub-api
+
+# Notifications are stored in Firestore (GCP project insighthub-513116, database "(default)").
+# Keyless: credentialConfig is a federated credential config (no secret in it). The pod's
+# projected token at tokenPath is exchanged with Google STS for short-lived access.
+# If the cluster's service-account signing key ever changes, re-upload its JWKS:
+#   kubectl get --raw /openid/v1/jwks > jwks.json
+#   gcloud iam workload-identity-pools providers update-oidc insighthub-cluster \
+#     --location=global --workload-identity-pool=insighthub-k8s --project insighthub-513116 --jwk-json-path=jwks.json
+firebase:
+  enabled: true
+  projectId: insighthub-513116
+  tokenAudience: "https://iam.googleapis.com/projects/771150721234/locations/global/workloadIdentityPools/insighthub-k8s/providers/insighthub-cluster"
+  tokenPath: /var/run/secrets/gcp/token
+  credentialConfig:
+    universe_domain: googleapis.com
+    type: external_account
+    audience: "//iam.googleapis.com/projects/771150721234/locations/global/workloadIdentityPools/insighthub-k8s/providers/insighthub-cluster"
+    subject_token_type: "urn:ietf:params:oauth:token-type:jwt"
+    token_url: "https://sts.googleapis.com/v1/token"
+    credential_source:
+      file: /var/run/secrets/gcp/token
+      format:
+        type: text
+    service_account_impersonation_url: "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/insighthub-notifications@insighthub-513116.iam.gserviceaccount.com:generateAccessToken"
+
+storage:
+  endpoint: "http://rustfs-svc:9000"
+  bucket: insighthub
+  # AI-generated files (view.pdf, parsed.json) live in a separate bucket
+  derivedBucket: insighthub-derived
+  region: us-east-1
+  # Browser-reachable URL for presigned links (profile photos, files). The HTTPRoute
+  # below sends /<bucket>/ on this host to RustFS, so signed links work over HTTPS.
+  publicEndpoint: "https://insight-hub.kshrd.app"
+  # Secret with RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY (shared with the rustfs release)
+  secretName: rustfs-credentials
+
+httpRoute:
+  enabled: true
+  # Kept as "insighthub-backend" to match the existing route in the cluster
+  name: insighthub-backend
+  gateway:
+    name: insighthub-gateway
+    namespace: traefik
+    sectionName: web
+  hostnames:
+    - insight-hub.kshrd.app
+  # PathPrefix matches routed to the backend (everything else goes to the frontend)
+  paths:
+    - /api/v1
+    # AI service job callbacks; protected by the AI worker's Keycloak token (callbacks:write)
+    - /internal/ai/callbacks
+    # Swagger UI + OpenAPI spec (public; API calls from it still need a Bearer token)
+    - /swagger-ui
+    - /v1/api-docs
+  # Signed file links: /<storage.bucket>/ and /<storage.derivedBucket>/ go straight to RustFS.
+  # Buckets stay private; only requests with a valid signature are served.
+  storage:
+    enabled: true
+    service: rustfs-svc
+    port: 9000
