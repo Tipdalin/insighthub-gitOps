@@ -1,132 +1,229 @@
-// InsightHub frontend (Next.js) — CI/CD
-// Copy this file to the root of the frontend repo as `Jenkinsfile`.
-// Jenkins job type: Multibranch Pipeline (see docs/ci-cd.md).
+// InsightHub frontend — CI/CD (Jenkins job `insighthub-frontend-ci`)
+// Paste into: Jenkins → insighthub-frontend-ci → Configure → Pipeline → Definition "Pipeline script".
+// Runs on agent label `docker-builder` (jenkins-agent user, member of the docker group).
 //
-//   every branch / PR : test + docker build
-//   master            : + push tipdalin12/insighthub-frontend:dev-v<N+1>
-//                       + commit the new tag to insighthub-devops (Argo CD deploys it)
+//   checkout master → test → next tag (dev-v<N+1>, read from insighthub-gitOps) → Trivy source scan
+//   → docker build → Trivy image scan → push to Docker Hub → commit the tag to insighthub-gitOps
+//   → Argo CD (in the cluster) deploys it to insighthub-dev.
+//
+// Credentials: github-frontend-ssh (deploy key, read) · github-gitops-ssh (deploy key on
+// Tipdalin/insighthub-gitOps, WRITE access) · dockerhub-credentials
 
 pipeline {
-  agent any
-
-  options {
-    disableConcurrentBuilds()          // two master builds must not pick the same dev-v<N>
-    timestamps()
-    timeout(time: 30, unit: 'MINUTES')
-    buildDiscarder(logRotator(numToKeepStr: '20'))
-  }
-
-  environment {
-    APP           = 'insighthub-frontend'
-    IMAGE         = 'tipdalin12/insighthub-frontend'
-    // GitOps repo Argo CD watches (no https://, no trailing slash)
-    DEVOPS_REPO   = 'github.com/Tipdalin/insighthub-gitOps.git'
-    DEVOPS_BRANCH = 'master'
-    // Cloned next to (not inside) the workspace so it stays out of the docker build context
-    DEVOPS_DIR    = "${env.WORKSPACE}@devops"
-    // Same Node as the Dockerfile (ARG NODE_VERSION=24-alpine; package.json needs >=24)
-    NODE_IMAGE    = 'node:24-alpine'
-  }
-
-  stages {
-    stage('Test') {
-      steps {
-        // ESLint (+ `npm test` if one is ever added) in a throwaway Node container (the Jenkins host needs only Docker).
-        // Scripts that package.json doesn't define are skipped. `next build` runs in the Dockerfile.
-        sh '''
-          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
-            -v "$PWD":/src -w /src "$NODE_IMAGE" \
-            sh -c "npm ci --no-audit --no-fund && npm run lint --if-present && npm test --if-present"
-        '''
-      }
+    agent {
+        label 'docker-builder'
     }
 
-    stage('Next tag') {
-      when { branch 'master' }
-      steps {
-        withCredentials([usernamePassword(credentialsId: 'github-devops',
-                                          usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
-          sh '''
-            rm -rf "$DEVOPS_DIR"
-            HELPER='!f() { echo username=$GIT_USER; echo password=$GIT_TOKEN; }; f'
-            git -c credential.helper="$HELPER" clone --depth 1 -b "$DEVOPS_BRANCH" "https://$DEVOPS_REPO" "$DEVOPS_DIR"
-            # Stored literally: the token is read from the env at run time, never written to disk
-            git -C "$DEVOPS_DIR" config credential.helper "$HELPER"
-            git -C "$DEVOPS_DIR" config user.name  "Jenkins"
-            git -C "$DEVOPS_DIR" config user.email "jenkins@insighthub.invalid"
-          '''
+    options {
+        timestamps()
+        disableConcurrentBuilds()          // two builds must never claim the same dev-v<N>
+        skipDefaultCheckout()
+        timeout(time: 40, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    triggers {
+        pollSCM('H/5 * * * *')             // the GitHub webhook (docs/ci-cd.md) makes this near-instant
+    }
+
+    environment {
+        APP = 'insighthub-frontend'
+        IMAGE_NAME = 'tipdalin12/insighthub-frontend'
+        DOCKER_BUILDKIT = '1'
+
+        NEXT_PUBLIC_AUTH_MOCK = 'false'
+        NEXT_PUBLIC_ADMIN_CONTACT_URL = ''
+        NEXT_PUBLIC_TERMS_URL = ''
+
+        GITOPS_REPO = 'git@github.com:Tipdalin/insighthub-gitOps.git'
+        GITOPS_BRANCH = 'master'
+        // Next to (not inside) the workspace, so it stays out of the docker build context
+        GITOPS_DIR = "${env.WORKSPACE}@gitops"
+    }
+
+    stages {
+        stage('Checkout Source Code') {
+            steps {
+                deleteDir()
+
+                git branch: 'master',
+                    credentialsId: 'github-frontend-ssh',
+                    url: 'git@github.com:14th-Generation-Advanced-Course/insighthub-web-ui.git'
+            }
         }
-        script {
-          def current = sh(returnStdout: true, script: '''
-            grep -m1 -E '^  tag: ' "$DEVOPS_DIR/charts/$APP/values.yaml" | sed -E 's/.*dev-v([0-9]+).*/\\1/'
-          ''').trim()
-          if (!(current ==~ /\d+/)) { error "Could not read dev-v<N> from charts/${env.APP}/values.yaml (got '${current}')" }
-          env.TAG = "dev-v${current.toInteger() + 1}"
-          echo "Releasing ${env.IMAGE}:${env.TAG}"
+
+        stage('Test') {
+            steps {
+                // ESLint in a throwaway Node 24 container (same Node as the Dockerfile).
+                // `npm test` runs too once package.json defines it.
+                sh '''
+                    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
+                        -v "$PWD":/src -w /src node:24-alpine \
+                        sh -c "npm ci --no-audit --no-fund && npm run lint --if-present && npm test --if-present"
+                '''
+            }
         }
-      }
-    }
 
-    stage('Build image') {
-      steps {
-        script {
-          // Non-master branches only check that the image builds
-          env.BUILD_TAG_LOCAL = env.TAG ?: "ci-${env.BUILD_NUMBER}"
+        stage('Prepare Image Tag') {
+            steps {
+                withCredentials([sshUserPrivateKey(credentialsId: 'github-gitops-ssh', keyFileVariable: 'GITOPS_KEY')]) {
+                    sh '''
+                        rm -rf "$GITOPS_DIR"
+                        GIT_SSH_COMMAND="ssh -i $GITOPS_KEY -o IdentitiesOnly=yes" \
+                            git clone --depth 1 --branch "$GITOPS_BRANCH" "$GITOPS_REPO" "$GITOPS_DIR"
+                        git -C "$GITOPS_DIR" config user.name  "Jenkins"
+                        git -C "$GITOPS_DIR" config user.email "jenkins@insighthub.invalid"
+                    '''
+                }
+
+                script {
+                    env.GIT_COMMIT_FULL = sh(
+                        script: 'git rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    env.GIT_SHORT_COMMIT =
+                        env.GIT_COMMIT_FULL.take(12)
+
+                    // Currently deployed tag = first "  tag:" line of the chart's values.yaml
+                    def current = sh(
+                        script: '''grep -m1 -E '^  tag: ' "$GITOPS_DIR/charts/$APP/values.yaml" | sed -E 's/.*dev-v([0-9]+).*/\\1/' ''',
+                        returnStdout: true
+                    ).trim()
+                    if (!(current ==~ /\d+/)) {
+                        error "Could not read dev-v<N> from charts/${env.APP}/values.yaml (got '${current}')"
+                    }
+
+                    env.IMAGE_TAG = "dev-v${current.toInteger() + 1}"
+
+                    echo "Building ${IMAGE_NAME}:${IMAGE_TAG} from ${GIT_SHORT_COMMIT}"
+                }
+            }
         }
-        sh '''
-          # BuildKit: the frontend Dockerfile uses RUN --mount
-          DOCKER_BUILDKIT=1 docker build \
-            --label org.opencontainers.image.revision="$GIT_COMMIT" \
-            -t "$IMAGE:$BUILD_TAG_LOCAL" .
-        '''
-      }
-    }
 
-    stage('Push image') {
-      when { branch 'master' }
-      steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub',
-                                          usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')]) {
-          sh '''
-            echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
-            docker push "$IMAGE:$TAG"
-          '''
+        stage('Scan Source Code') {
+            steps {
+                sh '''
+                    trivy --config "" fs \
+                        --scanners vuln,secret,misconfig \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --skip-dirs .git \
+                        --skip-dirs .gradle \
+                        --skip-dirs node_modules \
+                        --ignorefile /dev/null \
+                        .
+                '''
+            }
         }
-      }
-    }
 
-    stage('Deploy (GitOps)') {
-      when { branch 'master' }
-      steps {
-        withCredentials([usernamePassword(credentialsId: 'github-devops',
-                                          usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
-          sh '''
-            cd "$DEVOPS_DIR"
-            # image.tag is the first "  tag:" line in values.yaml; appVersion mirrors it
-            sed -i -E "0,/^  tag: /s|^  tag: .*|  tag: \\"$TAG\\"|" "charts/$APP/values.yaml"
-            sed -i -E "s|^appVersion: .*|appVersion: \\"$TAG\\"|" "charts/$APP/Chart.yaml"
-            git diff --stat
-            git commit -am "ci($APP): deploy $TAG ($(echo "$GIT_COMMIT" | cut -c1-7))"
-
-            # The other app's job may have pushed meanwhile: rebase and retry
-            for i in 1 2 3; do
-              git push origin "HEAD:$DEVOPS_BRANCH" && exit 0
-              git pull --rebase origin "$DEVOPS_BRANCH"
-            done
-            echo "Could not push to insighthub-devops"; exit 1
-          '''
+        stage('Build Docker Image') {
+            steps {
+                sh '''
+                    docker build \
+                        --pull \
+                        --progress=plain \
+                        --build-arg NODE_VERSION=24-alpine \
+                        --build-arg NEXT_PUBLIC_AUTH_MOCK="${NEXT_PUBLIC_AUTH_MOCK}" \
+                        --build-arg NEXT_PUBLIC_ADMIN_CONTACT_URL="${NEXT_PUBLIC_ADMIN_CONTACT_URL}" \
+                        --build-arg NEXT_PUBLIC_TERMS_URL="${NEXT_PUBLIC_TERMS_URL}" \
+                        --label "org.opencontainers.image.revision=${GIT_COMMIT_FULL}" \
+                        --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
+                        --file Dockerfile \
+                        .
+                '''
+            }
         }
-        echo "Committed ${env.TAG}. Argo CD rolls it out within ~1 minute."
-      }
-    }
-  }
 
-  post {
-    always {
-      sh '''
-        docker logout >/dev/null 2>&1 || true
-        docker image rm "$IMAGE:${BUILD_TAG_LOCAL:-none}" >/dev/null 2>&1 || true
-      '''
+        stage('Scan Docker Image') {
+            steps {
+                sh '''
+                    trivy --config "" image \
+                        --image-src docker \
+                        --scanners vuln,secret \
+                        --severity HIGH,CRITICAL \
+                        --ignorefile /dev/null \
+                        --exit-code 1 \
+                        "${IMAGE_NAME}:${IMAGE_TAG}"
+                '''
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+
+                        export DOCKER_CONFIG="$(mktemp -d)"
+                        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+                        printf '%s' "$DOCKERHUB_TOKEN" | \
+                            docker login \
+                            --username "$DOCKERHUB_USERNAME" \
+                            --password-stdin
+
+                        docker push "${IMAGE_NAME}:${IMAGE_TAG}"
+
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy (GitOps)') {
+            steps {
+                withCredentials([sshUserPrivateKey(credentialsId: 'github-gitops-ssh', keyFileVariable: 'GITOPS_KEY')]) {
+                    sh '''
+                        cd "$GITOPS_DIR"
+                        export GIT_SSH_COMMAND="ssh -i $GITOPS_KEY -o IdentitiesOnly=yes"
+
+                        sed -i -E "0,/^  tag: /s|^  tag: .*|  tag: \\"$IMAGE_TAG\\"|" "charts/$APP/values.yaml"
+                        sed -i -E "s|^appVersion: .*|appVersion: \\"$IMAGE_TAG\\"|" "charts/$APP/Chart.yaml"
+                        git diff --stat
+                        git commit -am "ci($APP): deploy $IMAGE_TAG ($GIT_SHORT_COMMIT)"
+
+                        # The other app's job may have pushed meanwhile: rebase and retry
+                        for i in 1 2 3; do
+                            git push origin "HEAD:$GITOPS_BRANCH" && exit 0
+                            git pull --rebase origin "$GITOPS_BRANCH"
+                        done
+                        echo "Could not push to insighthub-gitOps"
+                        exit 1
+                    '''
+                }
+            }
+        }
     }
-  }
+
+    post {
+        success {
+            echo "Published ${IMAGE_NAME}:${IMAGE_TAG} and committed it to insighthub-gitOps."
+            echo 'Argo CD rolls it out to insighthub-dev within ~1 minute.'
+        }
+
+        failure {
+            echo 'frontend pipeline failed. Review console output.'
+        }
+
+        always {
+            sh '''
+                if [ -n "${IMAGE_TAG:-}" ]; then
+                    docker image rm \
+                        "${IMAGE_NAME}:${IMAGE_TAG}" || true
+                fi
+            '''
+        }
+
+        cleanup {
+            sh 'rm -rf "$GITOPS_DIR"'
+            deleteDir()
+        }
+    }
 }
