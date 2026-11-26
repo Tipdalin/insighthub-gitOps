@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: "tipdalin12/insighthub-frontend"
-  tag: "dev-v4"
+  tag: "dev-v5"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
