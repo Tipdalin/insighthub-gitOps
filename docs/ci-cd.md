@@ -137,7 +137,7 @@ AWS security group `launch-wizard-1` must allow TCP 30080 from GitHub's webhook 
 
 ## Day to day
 
-- **Release:** merge or push to master. Only `master` is built; other branches and pull requests are not tested. Nothing else. The image is deployed only if the tests and the Trivy source scan pass.
+- **Release:** merge or push to master; nothing else to do. Only `master` is built (other branches and pull requests are not tested). The image is deployed only if the tests and the Trivy source scan pass.
 - **What's deployed:** `image.tag` in `charts/<app>/values.yaml` on master, or `kubectl -n argocd get applications`.
 - **Rollback:** `git revert` the `ci(<app>): deploy dev-vN` commit in this repo and push. Argo CD redeploys the previous tag.
   The next CI build still picks the next number (based on the reverted value, so a tag can be rebuilt; it's overwritten on Docker Hub).
