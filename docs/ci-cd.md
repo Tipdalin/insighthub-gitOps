@@ -148,3 +148,12 @@ The AWS security group must allow TCP 30080 from the internet.
 - Builds of one app never run in parallel (`disableConcurrentBuilds`), so two builds can't claim the same tag.
   The agent has one executor, so the backend and frontend builds also take turns.
   The backend and frontend jobs may push to this repo at the same time; the Jenkinsfile rebases and retries.
+
+## Troubleshooting (seen during setup, 2026-11-27)
+
+| Symptom | Cause / fix |
+|---|---|
+| `Load key "****": error in libcrypto` in *Prepare Image Tag* | `github-gitops-ssh` key was pasted incompletely. Re-paste the whole key, including the BEGIN/END lines and a final newline. |
+| New pod `ImagePullBackOff`, `unexpected media type text/html` | The Docker Hub repo is private and the nodes have no login. Both image repos are now **public**; if one goes private, add an `imagePullSecret`. |
+| Pod restarts, `Startup probe failed ... 401` | The backend must allow `/actuator/health/**` (liveness/readiness) without auth in `SecurityConfig.PUBLIC_URLS`. |
+| Push to master doesn't start a build; `scm-polling.log` says `No ED25519 host key is known for github.com` | Polling uses the controller's `/var/lib/jenkins/.ssh/known_hosts`. It needs GitHub's host keys (verify against `gh api meta`). |
