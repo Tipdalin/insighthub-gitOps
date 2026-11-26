@@ -6,7 +6,7 @@ A push to `master` of the backend or frontend repo tests, scans, builds and depl
 git push master ─► Jenkins (AWS; webhook, or poll every 5 min) on agent docker-builder
                      1. test (Gradle in JDK 21 / ESLint in Node 24, throwaway containers)
                      2. next tag = image.tag in this repo + 1   (dev-v6 → dev-v7)
-                     3. Trivy source scan ─► docker build ─► Trivy image scan   (HIGH/CRITICAL = stop)
+                     3. Trivy source scan ─► docker build ─► Trivy image scan   (source: HIGH/CRITICAL = stop; image: report-only for now)
                      4. push tipdalin12/insighthub-<app>:dev-v7
                      5. commit image.tag + appVersion to insighthub-gitOps master
                                   │
@@ -41,7 +41,7 @@ Nothing is committed to the app repos.
   | `dockerhub-credentials` | Username/password (`tipdalin12` + access token) | push images |
   | `jenkins-agent-ssh` | SSH key | controller → build agent |
 
-- Trivy scans fail the build on HIGH/CRITICAL findings, both in the source and in the image. A failing scan means nothing is pushed or deployed.
+- Trivy: the source scan fails the build on HIGH/CRITICAL findings. The image scan is **report-only for now** (`--exit-code 0`) until the dependency CVEs are fixed; set it back to `1` afterwards.
 
 ## Repositories
 
@@ -133,7 +133,7 @@ The AWS security group must allow TCP 30080 from the internet.
 
 ## Day to day
 
-- **Release:** merge or push to master. Nothing else. The image is deployed only if tests and both Trivy scans pass.
+- **Release:** merge or push to master. Nothing else. The image is deployed only if the tests and the Trivy source scan pass.
 - **What's deployed:** `image.tag` in `charts/<app>/values.yaml` on master, or `kubectl -n argocd get applications`.
 - **Rollback:** `git revert` the `ci(<app>): deploy dev-vN` commit in this repo and push. Argo CD redeploys the previous tag.
   The next CI build still picks the next number (based on the reverted value, so a tag can be rebuilt; it's overwritten on Docker Hub).
